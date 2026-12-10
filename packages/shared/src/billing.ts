@@ -3,8 +3,8 @@ export const CENTRE_TIMEZONE = "Asia/Kolkata";
 
 export function monthlyFeeForPlan(plan?: string | null): number {
   const key = (plan ?? "").toLowerCase();
-  if (key.includes("comprehensive")) return 7999;
-  if (key.includes("essential")) return 2999;
+  if (key.includes("Individual")) return 1300;
+  if (key.includes("Couple")) return 2200;
   return 4999;
 }
 

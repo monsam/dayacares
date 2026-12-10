@@ -5,12 +5,12 @@ import { createCareRecipient } from "../lib/db";
 import { handleError, HttpError, json, parseBody } from "../lib/http";
 
 async function handle(event: APIGatewayProxyEvent) {
-  await requireCaller(event, ["ADMIN"]);
+  const caller = await requireCaller(event, ["ADMIN"]);
   const body = parseBody<CreateCareRecipientRequest>(event.body);
   if (!body.registration) {
     throw new HttpError(400, "registration payload is required.");
   }
-  const created = await createCareRecipient(body.registration);
+  const created = await createCareRecipient(body.registration, caller.user_id);
   return json(201, created);
 }
 

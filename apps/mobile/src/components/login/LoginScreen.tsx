@@ -27,7 +27,7 @@ const FEATURES_LEFT = [
     icon: "alert-circle-outline" as const,
     tint: "#E53935",
     title: "Emergency SOS",
-    body: "Alert the Durgapur centre and linked Care Family when someone needs help now.",
+    body: "Alert the Durgapur center and linked Care Family when someone needs help now.",
   },
   {
     icon: "calendar-outline" as const,
@@ -120,7 +120,7 @@ export function LoginScreen() {
         }
       />
       <Text style={styles.help}>
-        Forgot your password? Call the Durgapur centre at 0343 240 0000.
+        Forgot your password? Call the Durgapur center at 0343 240 0000.
       </Text>
       <Button
         submit
@@ -161,7 +161,7 @@ export function LoginScreen() {
   const loginForm = (
     <>
       <Text style={styles.loginTitle}>Sign in to Daya Cares</Text>
-      <Text style={styles.loginSub}>Use the username the centre created for you.</Text>
+      <Text style={styles.loginSub}>Use the username the center created for you.</Text>
       {Platform.OS === "web"
         ? createElement(
             "form",

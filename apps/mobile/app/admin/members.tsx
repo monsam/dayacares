@@ -36,7 +36,7 @@ export default function MembersScreen() {
         </Text>
       }
     >
-      <Button label="Register Care Recipient" onPress={() => router.push("/admin/register")} />
+      <Button label="Register User" onPress={() => router.push("/admin/register")} />
       {query.isLoading ? <Text style={[styles.meta, { color: colors.inkMuted }]}>Loading members…</Text> : null}
       {query.isError ? (
         <Text style={[styles.meta, { color: colors.inkMuted }]}>Could not load members. Try again in a moment.</Text>

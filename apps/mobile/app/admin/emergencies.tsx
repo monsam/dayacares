@@ -1,8 +1,8 @@
+import type { SosIncident, SosSeverity } from "@daya/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
-import type { SosIncident, SosSeverity } from "@daya/shared";
 import { listCustomers, listWorkers } from "../../src/api/customers";
 import { createSos, listSos, updateSos } from "../../src/api/sos";
 import { useAuth } from "../../src/auth/AuthContext";
@@ -134,7 +134,7 @@ export default function EmergenciesScreen() {
           </View>
           <TextField label="Notes" value={notes} onChangeText={setNotes} placeholder="What happened, who is on scene…" />
           <Button
-            label={raise.isPending ? "Sending…" : "Send SOS to the centre"}
+            label={raise.isPending ? "Sending…" : "Send SOS to the center"}
             disabled={raise.isPending}
             onPress={() => {
               setError(undefined);

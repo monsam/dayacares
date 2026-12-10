@@ -5,7 +5,7 @@ INSERT IGNORE INTO users (
 ) VALUES
   (
     'user-priya',
-    'caregiver',
+    'priya@caregiver',
     'demo:caregiver',
     'Priya Sen',
     'priya.sen@dayacares.demo',
@@ -16,7 +16,7 @@ INSERT IGNORE INTO users (
   ),
   (
     'user-arjun',
-    'family',
+    'arjun@carefamily',
     'demo:family',
     'Arjun Banerjee',
     'arjun.banerjee@dayacares.demo',
@@ -27,7 +27,7 @@ INSERT IGNORE INTO users (
   ),
   (
     'user-anjali',
-    'customer',
+    'anjali@carefocus',
     'demo:customer',
     'Anjali Banerjee',
     'anjali.banerjee@dayacares.demo',
@@ -38,48 +38,48 @@ INSERT IGNORE INTO users (
   ),
   (
     'user-admin',
-    'admin',
+    'manager@admin',
     'demo:admin',
-    'Centre Manager',
-    'centre@dayacares.demo',
+    'Center Manager',
+    'center@dayacares.demo',
     '+919830100004',
     'ADMIN',
     JSON_ARRAY(),
     '2026-01-15 09:00:00.000'
-  ),
-  (
-    'user-ramesh',
-    'ramesh',
-    'demo:ramesh',
-    'Ramesh Mukherjee',
-    'ramesh.mukherjee@dayacares.demo',
-    '+919830100005',
-    'CUSTOMER',
-    JSON_ARRAY(),
-    '2026-01-20 09:00:00.000'
-  ),
-  (
-    'user-meera',
-    'meera',
-    'demo:meera',
-    'Meera Bose',
-    'meera.bose@dayacares.demo',
-    '+919830100006',
-    'CUSTOMER',
-    JSON_ARRAY(),
-    '2026-01-22 09:00:00.000'
-  ),
-  (
-    'user-rahul',
-    'rahul',
-    'demo:rahul',
-    'Rahul Dey',
-    'rahul.dey@dayacares.demo',
-    '+919830100007',
-    'WORKER',
-    JSON_ARRAY(),
-    '2026-01-15 09:00:00.000'
   );
+  -- (
+  --   'user-ramesh',
+  --   'carefocus',
+  --   'demo:ramesh',
+  --   'Ramesh Mukherjee',
+  --   'ramesh.mukherjee@dayacares.demo',
+  --   '+919830100005',
+  --   'CUSTOMER',
+  --   JSON_ARRAY(),
+  --   '2026-01-20 09:00:00.000'
+  -- ),
+  -- (
+  --   'user-meera',
+  --   'meera',
+  --   'demo:meera',
+  --   'Meera Bose',
+  --   'meera.bose@dayacares.demo',
+  --   '+919830100006',
+  --   'CUSTOMER',
+  --   JSON_ARRAY(),
+  --   '2026-01-22 09:00:00.000'
+  -- ),
+  -- (
+  --   'user-rahul',
+  --   'rahul',
+  --   'demo:rahul',
+  --   'Rahul Dey',
+  --   'rahul.dey@dayacares.demo',
+  --   '+919830100007',
+  --   'WORKER',
+  --   JSON_ARRAY(),
+  --   '2026-01-15 09:00:00.000'
+  -- );
 
 INSERT IGNORE INTO customer_profiles (
   customer_id, user_id, address_durgapur, plan, emergency_contacts, medical_history, subscription_status
@@ -103,7 +103,7 @@ INSERT IGNORE INTO customer_profiles (
   (
     'demo-customer-2',
     'user-ramesh',
-    'City Centre, Durgapur · Ward 21',
+    'City Center, Durgapur · Ward 21',
     'Comprehensive',
     JSON_ARRAY(
       JSON_OBJECT('name', 'DAYA Helpline', 'relationship', 'Ops', 'phone', '+913432400000')
@@ -213,7 +213,7 @@ INSERT IGNORE INTO health_visit_logs (
       'mood_rating', 3,
       'dietary_compliance', 'PARTIAL',
       'physical_mobility', 'WALKING_STICK',
-      'worker_notes', 'City Centre afternoon visit.',
+      'worker_notes', 'City Center afternoon visit.',
       'action_items_needed', FALSE
     ),
     NULL,

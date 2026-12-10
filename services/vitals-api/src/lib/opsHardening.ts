@@ -99,7 +99,7 @@ export async function ensureOpsHardening(): Promise<void> {
   `);
 
   try {
-    await pool.query("ALTER TABLE user_notifications MODIFY kind ENUM('SOS', 'VISIT_ALERT', 'DUNNING') NOT NULL");
+    await pool.query("ALTER TABLE user_notifications MODIFY kind ENUM('SOS', 'VISIT_ALERT', 'DUNNING', 'INTEREST', 'INTEREST_TASK', 'INTEREST_UPDATE') NOT NULL");
   } catch {
     // table may not exist yet; notifications ensure runs first
   }

@@ -1,8 +1,8 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { MembershipInvoice, ReportFormInfo, ReportFormKind } from "@daya/shared";
 import { listed } from "@daya/shared";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import type { FormSource } from "./db";
 
 function formatInrPdf(amount: number) {
@@ -189,6 +189,7 @@ async function registrationPdf(source: FormSource) {
   doc.field("Mobile", source.user?.phone_number ?? reg?.recipient.mobile);
   doc.field("Email", source.user?.email ?? reg?.recipient.email);
   doc.field("Address", source.customer?.address ?? reg?.recipient.address);
+  doc.field("PIN code", reg?.recipient.pin_code);
   doc.field("Landmark", source.landmark ?? reg?.recipient.landmark);
   doc.field("Login username", source.user?.username);
   doc.section("Sections B–C — Emergency contacts");
@@ -416,7 +417,7 @@ export async function buildReceiptPdf(invoice: MembershipInvoice) {
   doc.field("Paid on", invoice.paid_on);
   doc.field("Mode", invoice.payment_mode);
   doc.field("Reference", invoice.reference);
-  doc.note("This is a centre receipt. Razorpay checkout is not connected.");
+  doc.note("This is a center receipt. Razorpay checkout is not connected.");
   return {
     bytes: await doc.bytes(),
     filename: `receipt-${invoice.customer_name.replace(/\s+/g, "-")}-${invoice.period_label.replace(/\s+/g, "-")}.pdf`,

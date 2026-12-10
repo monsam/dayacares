@@ -1,6 +1,6 @@
-import type { ComponentProps } from "react";
 import type { CareTeamPerson, HomeSummaryResponse, HomeVisitSummary, SessionUser, UserRole } from "@daya/shared";
 import { deriveVisitAlert } from "@daya/shared";
+import type { ComponentProps } from "react";
 import { ROLE_LABEL } from "../../auth/AuthContext";
 import { EMPTY_CARE_FOCUS, formatVisitTime, visitTypeLabel } from "../../lib/scheduleDisplay";
 import { formatVisitWhen, formatVitalsLine } from "../../lib/visitDisplay";
@@ -80,8 +80,8 @@ export function chromeForAccount(account: SessionUser): RoleChrome {
 
   if (account.role === "ADMIN") {
     return {
-      greeting: `Welcome, ${firstName}`,
-      subtitle: ROLE_LABEL.ADMIN,
+      greeting: `Welcome, ${account.name}`,
+      subtitle: "",/*ROLE_LABEL.ADMIN,*/
       avatar,
       actions: [
         { key: "users", label: "Members", icon: "people", route: "/admin/members" },
@@ -308,7 +308,7 @@ function customerFeed(summary: HomeSummaryResponse): HomeFeedItem[] {
     items.push({
       icon: "alert",
       kicker: "Your SOS",
-      title: `${sos[0].status === "OPEN" ? "The centre has your alert" : sos[0].status}`,
+      title: `${sos[0].status === "OPEN" ? "The center has your alert" : sos[0].status}`,
       body: sos
         .map((incident) => `${incident.severity} · ${incident.status}${incident.notes ? ` · ${incident.notes}` : ""}`)
         .join("\n"),
@@ -349,7 +349,7 @@ function customerFeed(summary: HomeSummaryResponse): HomeFeedItem[] {
           icon: "calendar",
           kicker: "Next visit",
           title: "No visit booked yet",
-          body: "The centre will schedule the next home visit or welfare call.",
+          body: "The center will schedule the next home visit or welfare call.",
           primary: "View visits",
           primaryRoute: "/visits",
         },
@@ -413,7 +413,7 @@ function familyFeed(summary: HomeSummaryResponse): HomeFeedItem[] {
           kicker: "Next visit",
           title: "No visit booked",
           body: linked.length
-            ? `The centre has not booked the next visit for ${linked.map((item) => item.name).join(", ")}.`
+            ? `The center has not booked the next visit for ${linked.map((item) => item.name).join(", ")}.`
             : EMPTY_CARE_FOCUS,
           primary: "View visits",
           primaryRoute: "/visits",

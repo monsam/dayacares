@@ -18,7 +18,10 @@
       "bundleIdentifier": "org.dayacares.app"
     },
     "android": {
-      "package": "org.dayacares.app"
+      "package": "org.dayacares.app",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -34,6 +37,14 @@
           "cameraPermission": "Daya Cares uses the camera to photograph visit documents."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "cd839c60-8ed6-4308-9d7b-560abac1c905"
+      }
+    }
   }
 }
