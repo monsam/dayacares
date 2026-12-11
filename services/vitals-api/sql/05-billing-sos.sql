@@ -97,7 +97,7 @@ INSERT IGNORE INTO sos_incidents (
     'Priya Sen',
     'MEDICAL',
     'ACKNOWLEDGED',
-    'High sugar reading during yesterday’s visit. Centre coordinating with Dr. Roy.',
+    'High sugar reading during yesterday’s visit. Center coordinating with Dr. Roy.',
     'user-priya',
     '2026-08-31 16:10:00.000'
   );

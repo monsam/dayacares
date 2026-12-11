@@ -14,3 +14,4 @@ apps/mobile/android/
 ~$*
 *.tmp
 Thumbs.db
+"*.patch" 

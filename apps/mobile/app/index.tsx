@@ -1,5 +1,5 @@
-import { LoginScreen } from "../src/components/login/LoginScreen";
+import { LandingScreen } from "../src/components/landing/LandingScreen";
 
 export default function Index() {
-  return <LoginScreen />;
+  return <LandingScreen />;
 }

@@ -34,7 +34,7 @@ export function AppHeader({ showHome = true }: { showHome?: boolean }) {
 
   const notifications = useQuery({
     queryKey: ["notifications"],
-    queryFn: listNotifications,
+    queryFn: () => listNotifications(),
     enabled: Boolean(session),
     refetchInterval: 30000,
   });

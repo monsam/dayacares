@@ -1,10 +1,9 @@
-import type { RowDataPacket } from "mysql2/promise";
 import type {
   AccountStatus,
+  BillingBoardResponse,
   CareRecipientFormResponse,
   CareRecipientRegistration,
   CareTeamPerson,
-  BillingBoardResponse,
   CreateCareRecipientResponse,
   CreateDirectoryUserRequest,
   CreateDirectoryUserResponse,
@@ -14,15 +13,16 @@ import type {
   CustomerProfile,
   CustomerSummary,
   DeviceToken,
+  DirectoryUser,
   EmergencyContact,
   FamilyMapping,
-  InvoiceStatus,
-  LoginResponse,
   HealthVisitLog,
   HomeVisitSummary,
+  InvoiceStatus,
+  LoginResponse,
   MedicalHistory,
-  QualitativeObservations,
   MembershipInvoice,
+  QualitativeObservations,
   RoutedMember,
   RoutingBoardResponse,
   SosIncident,
@@ -41,14 +41,15 @@ import type {
   VisitType,
   VitalsPayload,
   WorkerSummary,
-  DirectoryUser,
 } from "@daya/shared";
-import { USER_ROLES, gstSplit, monthlyFeeForPlan, currentPeriodLabel } from "@daya/shared";
-import { centreDateStamp, centreNowWallClock } from "./timezone";
+import { USER_ROLES, currentPeriodLabel, gstSplit, monthlyFeeForPlan } from "@daya/shared";
+import type { RowDataPacket } from "mysql2/promise";
 import { randomUUID } from "node:crypto";
-import { DuplicateKeyError, isDuplicateKeyError, pool } from "./mysql";
 import { HttpError } from "./http";
+import { markLeadsJoinedForRegistration } from "./leads";
+import { DuplicateKeyError, isDuplicateKeyError, pool } from "./mysql";
 import { defaultLoginPassword, hashPassword, verifyPassword } from "./password";
+import { centreDateStamp, centreNowWallClock } from "./timezone";
 
 interface UserRow extends RowDataPacket {
   user_id: string;
@@ -244,7 +245,7 @@ export async function loginUser(username: string, password: string): Promise<Log
     });
   }
   if (user.account_status === "BLOCKED") {
-    throw new HttpError(403, "This account is blocked. Ask the centre to unblock it.");
+    throw new HttpError(403, "This account is blocked. Ask the center to unblock it.");
   }
   return {
     token: user.cognito_sub.startsWith("demo:") ? user.cognito_sub : `demo:${user.username ?? username.trim()}`,
@@ -884,8 +885,8 @@ export async function createDirectoryUser(body: CreateDirectoryUserRequest): Pro
   }
   await assertPhoneAvailable(phone);
   const userId = `user-${randomUUID()}`;
-  const username = await uniqueUsername(`${fullName}${phone.replace(/\D/g, "").slice(-4)}`);
-  const email = body.email?.trim() || `${username}@dayacares.local`;
+  const username = await uniqueUsername(fullName, role);
+  const email = body.email?.trim() || `${emailLocalPart(username)}@dayacares.local`;
   const now = mysqlDate(new Date().toISOString());
   const secret = await hashForCreate(body.password);
   await pool.query(
@@ -917,6 +918,26 @@ export async function createDirectoryUser(body: CreateDirectoryUserRequest): Pro
   };
 }
 
+// Admin can rename a login. The sign-in token uses cognito_sub, so a rename never logs anyone out.
+async function validatedUsernameChange(
+  existing: { user_id: string; username?: string | null },
+  role: UserRole,
+  requested?: string,
+): Promise<string | undefined> {
+  const next = requested?.trim().toLowerCase();
+  if (!next || next === existing.username?.toLowerCase()) return undefined;
+  const suffix = ROLE_LOGIN_SUFFIX[role];
+  if (!new RegExp(`^[a-z0-9][a-z0-9._-]{1,29}@${suffix}$`).test(next)) {
+    throw new HttpError(400, `Login ID must look like name@${suffix} (letters, numbers, dot, dash or underscore before the @).`);
+  }
+  const [rows] = await pool.query<RowDataPacket[]>(
+    "SELECT 1 AS ok FROM users WHERE LOWER(username) = :username AND user_id <> :userId LIMIT 1",
+    { username: next, userId: existing.user_id },
+  );
+  if (rows.length) throw new HttpError(409, "That login ID is already taken.");
+  return next;
+}
+
 export async function updateDirectoryUser(
   userId: string,
   body: UpdateDirectoryUserRequest,
@@ -943,6 +964,7 @@ export async function updateDirectoryUser(
     throw new HttpError(400, "Address is required to make this person a Care Focus.");
   }
   await assertPhoneAvailable(phone, userId);
+  const nextUsername = await validatedUsernameChange(existing, role, body.username);
   const nextHash = body.password?.trim() ? (await hashForCreate(body.password)).hash : undefined;
   const accountStatus: AccountStatus =
     body.account_status === "BLOCKED" || body.account_status === "ACTIVE"
@@ -966,6 +988,7 @@ export async function updateDirectoryUser(
        role = :role,
        account_status = :account_status,
        max_daily_visits = :max_daily_visits
+       ${nextUsername ? ", username = :username" : ""}
        ${nextHash ? ", password_hash = :password_hash" : ""}
      WHERE user_id = :user_id`,
     {
@@ -977,6 +1000,7 @@ export async function updateDirectoryUser(
       account_status: accountStatus,
       max_daily_visits: maxDaily,
       password_hash: nextHash,
+      username: nextUsername,
     },
   );
   if (accountStatus === "BLOCKED") {
@@ -1074,17 +1098,33 @@ export async function getUserByPhone(phone: string): Promise<User | undefined> {
   return rows.map(mapUser).find((user) => last10(user.phone_number) === needle);
 }
 
-async function uniqueUsername(base: string): Promise<string> {
-  const cleaned = base.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 16) || "member";
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const candidate = attempt === 0 ? cleaned : `${cleaned}${attempt}`;
+const ROLE_LOGIN_SUFFIX: Record<UserRole, string> = {
+  WORKER: "caregiver",
+  FAMILY: "carefamily",
+  CUSTOMER: "carefocus",
+  ADMIN: "admin",
+};
+
+// Login IDs look like rahul@caregiver. A clash becomes rahul2@caregiver, rahul3@caregiver, ...
+// Old IDs such as "caregiver" or "admin" are untouched and keep working.
+async function uniqueUsername(fullName: string, role: UserRole): Promise<string> {
+  const first = fullName.trim().split(/\s+/)[0] ?? "";
+  const slug = first.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20) || "user";
+  const suffix = ROLE_LOGIN_SUFFIX[role];
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const candidate = `${slug}${attempt === 0 ? "" : attempt + 1}@${suffix}`;
     const [rows] = await pool.query<RowDataPacket[]>(
-      "SELECT 1 AS ok FROM users WHERE username = :username LIMIT 1",
+      "SELECT 1 AS ok FROM users WHERE LOWER(username) = LOWER(:username) LIMIT 1",
       { username: candidate },
     );
     if (!rows.length) return candidate;
   }
-  return `${cleaned}${Date.now().toString().slice(-4)}`;
+  return `${slug}${Date.now().toString().slice(-5)}@${suffix}`;
+}
+
+// Usernames now contain "@", so keep generated placeholder emails valid.
+function emailLocalPart(username: string): string {
+  return username.replace(/@/g, ".");
 }
 
 function dateOrNull(value?: string) {
@@ -1096,6 +1136,7 @@ function dateOrNull(value?: string) {
 
 export async function createCareRecipient(
   registration: CareRecipientRegistration,
+  actorId?: string,
 ): Promise<CreateCareRecipientResponse> {
   const recipient = registration.recipient;
   if (!recipient.full_name.trim()) {
@@ -1132,8 +1173,8 @@ export async function createCareRecipient(
 
   const userId = `user-${randomUUID()}`;
   const customerId = `cr-${randomUUID().slice(0, 8)}`;
-  const username = await uniqueUsername(`${recipient.full_name}${recipient.mobile.replace(/\D/g, "").slice(-4)}`);
-  const email = recipient.email?.trim() || `${username}@dayacares.member`;
+  const username = await uniqueUsername(recipient.full_name, "CUSTOMER");
+  const email = recipient.email?.trim() || `${emailLocalPart(username)}@dayacares.member`;
   const now = new Date().toISOString();
   const contacts = [registration.emergency.primary, registration.emergency.secondary].filter(
     (contact): contact is NonNullable<typeof contact> => Boolean(contact?.name && contact.phone),
@@ -1218,7 +1259,7 @@ export async function createCareRecipient(
         linkedExisting = true;
       } else {
         familyUserId = `user-${randomUUID()}`;
-        familyUsername = await uniqueUsername(`${familyName}${familyMobile.replace(/\D/g, "").slice(-4)}`);
+        familyUsername = await uniqueUsername(familyName, "FAMILY");
         await connection.query(
           `INSERT INTO users (
              user_id, username, cognito_sub, full_name, email, phone_number, password_hash, role, device_tokens, created_at
@@ -1230,7 +1271,7 @@ export async function createCareRecipient(
             username: familyUsername,
             cognito_sub: `demo:${familyUsername}`,
             full_name: familyName,
-            email: registration.family_updates.email?.trim() || `${familyUsername}@dayacares.family`,
+            email: registration.family_updates.email?.trim() || `${emailLocalPart(familyUsername)}@dayacares.family`,
             phone_number: familyMobile,
             password_hash: (await hashForCreate()).hash,
             device_tokens: JSON.stringify([]),
@@ -1279,6 +1320,12 @@ export async function createCareRecipient(
     }
 
     await connection.commit();
+    // Mark the matching "Interested" lead as joined. Never blocks the registration itself.
+    try {
+      await markLeadsJoinedForRegistration(registration, customerId, actorId);
+    } catch (error) {
+      console.error("Could not update the interest lead after registration", error);
+    }
     return {
       customer: {
         customer_id: customerId,

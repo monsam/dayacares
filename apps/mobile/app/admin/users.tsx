@@ -24,10 +24,11 @@ interface UserDraft {
   role: UserRole;
   address: string;
   password: string;
+  username: string;
 }
 
 function emptyDraft(): UserDraft {
-  return { full_name: "", phone_number: "", email: "", role: "WORKER", address: "", password: "" };
+  return { full_name: "", phone_number: "", email: "", role: "WORKER", address: "", password: "", username: "" };
 }
 
 function draftFromUser(user: DirectoryUser): UserDraft {
@@ -38,6 +39,7 @@ function draftFromUser(user: DirectoryUser): UserDraft {
     role: user.role,
     address: user.address ?? "",
     password: "",
+    username: user.username ?? "",
   };
 }
 
@@ -105,6 +107,7 @@ export default function UsersScreen() {
         role: editDraft.role,
         address: editDraft.address || undefined,
         password: editDraft.password.trim() || undefined,
+        username: editDraft.username.trim() || undefined,
       });
     },
     onSuccess: async () => {
@@ -275,6 +278,15 @@ function UserFields({
   return (
     <View style={styles.fields}>
       <TextField label="Full name" value={draft.full_name} onChangeText={(full_name) => set({ full_name })} />
+      {mode === "edit" ? (
+        <TextField
+          label="Login ID"
+          value={draft.username}
+          onChangeText={(username) => set({ username })}
+          placeholder="name@caregiver"
+          helper="Format name@role, e.g. rahul@caregiver, jeet@carefamily, anjali@carefocus, sunita@admin. Signed-in sessions are not affected."
+        />
+      ) : null}
       <TextField
         label="Mobile"
         value={draft.phone_number}

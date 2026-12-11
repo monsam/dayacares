@@ -1,0 +1,810 @@
+diff --git a/apps/mobile/app/admin/users.tsx b/apps/mobile/app/admin/users.tsx
+index 6daa80d..f03e597 100644
+--- a/apps/mobile/app/admin/users.tsx
++++ b/apps/mobile/app/admin/users.tsx
+@@ -24,10 +24,11 @@ interface UserDraft {
+   role: UserRole;
+   address: string;
+   password: string;
++  username: string;
+ }
+ 
+ function emptyDraft(): UserDraft {
+-  return { full_name: "", phone_number: "", email: "", role: "WORKER", address: "", password: "" };
++  return { full_name: "", phone_number: "", email: "", role: "WORKER", address: "", password: "", username: "" };
+ }
+ 
+ function draftFromUser(user: DirectoryUser): UserDraft {
+@@ -38,6 +39,7 @@ function draftFromUser(user: DirectoryUser): UserDraft {
+     role: user.role,
+     address: user.address ?? "",
+     password: "",
++    username: user.username ?? "",
+   };
+ }
+ 
+@@ -105,6 +107,7 @@ export default function UsersScreen() {
+         role: editDraft.role,
+         address: editDraft.address || undefined,
+         password: editDraft.password.trim() || undefined,
++        username: editDraft.username.trim() || undefined,
+       });
+     },
+     onSuccess: async () => {
+@@ -275,6 +278,15 @@ function UserFields({
+   return (
+     <View style={styles.fields}>
+       <TextField label="Full name" value={draft.full_name} onChangeText={(full_name) => set({ full_name })} />
++      {mode === "edit" ? (
++        <TextField
++          label="Login ID"
++          value={draft.username}
++          onChangeText={(username) => set({ username })}
++          placeholder="name@caregiver"
++          helper="Format name@role, e.g. rahul@caregiver, jeet@carefamily, anjali@carefocus, sunita@admin. Signed-in sessions are not affected."
++        />
++      ) : null}
+       <TextField
+         label="Mobile"
+         value={draft.phone_number}
+diff --git a/apps/mobile/src/api/notifications.ts b/apps/mobile/src/api/notifications.ts
+index eb7f46a..6e8d6fc 100644
+--- a/apps/mobile/src/api/notifications.ts
++++ b/apps/mobile/src/api/notifications.ts
+@@ -1,8 +1,29 @@
+-import type { AppNotification, ListNotificationsResponse } from "@daya/shared";
++import type {
++  AppNotification,
++  ForwardLeadRequest,
++  LeadDetailResponse,
++  LeadSummary,
++  ListNotificationsResponse,
++  NotificationFilter,
++  NotificationKind,
++  RespondLeadRequest,
++} from "@daya/shared";
+ import { api } from "./client";
+ 
+-export async function listNotifications(): Promise<ListNotificationsResponse> {
+-  const { data } = await api.get<ListNotificationsResponse>("/notifications");
++export interface NotificationQuery {
++  filters?: NotificationFilter[];
++  q?: string;
++  kind?: NotificationKind;
++  sort?: "latest" | "oldest";
++}
++
++export async function listNotifications(query: NotificationQuery = {}): Promise<ListNotificationsResponse> {
++  const params: Record<string, string> = {};
++  if (query.filters?.length) params.filter = query.filters.join(",");
++  if (query.q?.trim()) params.q = query.q.trim();
++  if (query.kind) params.kind = query.kind;
++  if (query.sort) params.sort = query.sort;
++  const { data } = await api.get<ListNotificationsResponse>("/notifications", { params });
+   return data;
+ }
+ 
+@@ -15,3 +36,25 @@ export async function markNotificationRead(notificationId: string): Promise<AppN
+   const { data } = await api.patch<AppNotification>(`/notifications/${notificationId}`, { read: true });
+   return data;
+ }
++
++// --- Interested leads: forward, pick up, report back ---
++
++export async function getLeadDetail(interestId: string): Promise<LeadDetailResponse> {
++  const { data } = await api.get<LeadDetailResponse>(`/interest/${interestId}`);
++  return data;
++}
++
++export async function forwardLead(interestId: string, body: ForwardLeadRequest): Promise<LeadSummary> {
++  const { data } = await api.post<LeadSummary>(`/interest/${interestId}/forward`, body);
++  return data;
++}
++
++export async function pickLead(interestId: string): Promise<LeadSummary> {
++  const { data } = await api.post<LeadSummary>(`/interest/${interestId}/pick`);
++  return data;
++}
++
++export async function respondLead(interestId: string, body: RespondLeadRequest): Promise<LeadSummary> {
++  const { data } = await api.post<LeadSummary>(`/interest/${interestId}/respond`, body);
++  return data;
++}
+diff --git a/apps/mobile/src/components/notifications/LeadActions.tsx b/apps/mobile/src/components/notifications/LeadActions.tsx
+new file mode 100644
+index 0000000..a6db4bc
+--- /dev/null
++++ b/apps/mobile/src/components/notifications/LeadActions.tsx
+@@ -0,0 +1,231 @@
++import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++import { useState } from "react";
++import { Linking, Platform, StyleSheet, Text, View } from "react-native";
++import { LEAD_OUTCOMES, type LeadOutcome, type LeadSummary } from "@daya/shared";
++import { forwardLead, pickLead, respondLead } from "../../api/notifications";
++import { listWorkers } from "../../api/customers";
++import { apiErrorMessage } from "../../lib/scheduleDisplay";
++import { useTheme } from "../../theme/ThemeContext";
++import { fontFamily } from "../../theme/tokens";
++import { Button } from "../../ui/Button";
++import { Chip } from "../../ui/Chip";
++import { TextField } from "../../ui/TextField";
++import { OUTCOME_LABEL } from "./LeadStatus";
++
++function useRefreshLead(interestId: string) {
++  const queryClient = useQueryClient();
++  return async () => {
++    await Promise.all([
++      queryClient.invalidateQueries({ queryKey: ["notifications"] }),
++      queryClient.invalidateQueries({ queryKey: ["notification"] }),
++      queryClient.invalidateQueries({ queryKey: ["lead", interestId] }),
++    ]);
++  };
++}
++
++export function CallButton({ phone }: { phone: string }) {
++  const digits = phone.replace(/[^\d+]/g, "");
++  if (!digits) return null;
++  return (
++    <Button
++      label={`Call ${phone}`}
++      variant="secondary"
++      onPress={() => {
++        const url = `tel:${digits}`;
++        if (Platform.OS === "web") window.location.href = url;
++        else void Linking.openURL(url);
++      }}
++    />
++  );
++}
++
++// Admin: send the lead to caregivers, or reassign it.
++export function LeadForwardPanel({ lead }: { lead: LeadSummary }) {
++  const { colors } = useTheme();
++  const refresh = useRefreshLead(lead.interest_id);
++  const hasAssignees = lead.assignees.length > 0;
++  const workers = useQuery({ queryKey: ["workers"], queryFn: listWorkers });
++  const [all, setAll] = useState(true);
++  const [selected, setSelected] = useState<string[]>([]);
++  const [priority, setPriority] = useState(lead.priority);
++  const [replace, setReplace] = useState(false);
++  const [note, setNote] = useState("");
++  const [error, setError] = useState<string>();
++  const [sent, setSent] = useState(false);
++
++  const send = useMutation({
++    mutationFn: () =>
++      forwardLead(lead.interest_id, {
++        all,
++        caregiver_ids: all ? undefined : selected,
++        priority,
++        replace,
++        note: note.trim() || undefined,
++      }),
++    onSuccess: async () => {
++      setError(undefined);
++      setSent(true);
++      setNote("");
++      await refresh();
++    },
++    onError: (err) => {
++      setSent(false);
++      setError(apiErrorMessage(err, "Could not send this to caregivers."));
++    },
++  });
++
++  const toggle = (id: string) =>
++    setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
++
++  const submit = () => {
++    if (!all && !selected.length) {
++      setError("Choose at least one caregiver, or send to all.");
++      return;
++    }
++    setSent(false);
++    send.mutate();
++  };
++
++  return (
++    <View style={styles.panel}>
++      <Text style={[styles.heading, { color: colors.ink }]}>
++        {hasAssignees ? "Send again or reassign" : "Forward to caregivers"}
++      </Text>
++      {hasAssignees ? (
++        <View style={styles.chips}>
++          <Chip label="Add to current caregivers" selected={!replace} onPress={() => setReplace(false)} />
++          <Chip label="Reassign (replace them)" selected={replace} onPress={() => setReplace(true)} />
++        </View>
++      ) : null}
++      <View style={styles.chips}>
++        <Chip label="All caregivers" selected={all} onPress={() => setAll((value) => !value)} />
++        <Chip label="Priority" selected={priority} onPress={() => setPriority((value) => !value)} />
++      </View>
++      {!all ? (
++        <View style={styles.chips}>
++          {(workers.data ?? []).map((worker) => (
++            <Chip
++              key={worker.user_id}
++              label={worker.name}
++              selected={selected.includes(worker.user_id)}
++              onPress={() => toggle(worker.user_id)}
++            />
++          ))}
++          {workers.isLoading ? <Text style={[styles.meta, { color: colors.inkMuted }]}>Loading caregivers…</Text> : null}
++        </View>
++      ) : null}
++      <TextField
++        label="Note for caregivers (optional)"
++        value={note}
++        onChangeText={setNote}
++        placeholder="e.g. Please call today"
++      />
++      {error ? <Text style={[styles.meta, { color: colors.danger }]}>{error}</Text> : null}
++      {sent ? <Text style={[styles.meta, { color: colors.success }]}>Sent. Caregivers have been notified.</Text> : null}
++      <Button
++        label={send.isPending ? "Sending…" : replace ? "Reassign" : hasAssignees ? "Send again" : "Send to caregivers"}
++        onPress={submit}
++        disabled={send.isPending}
++      />
++    </View>
++  );
++}
++
++// Caregiver: pick the task up, then report back to the admin.
++export function LeadCaregiverPanel({ lead, userId }: { lead: LeadSummary; userId: string }) {
++  const { colors } = useTheme();
++  const refresh = useRefreshLead(lead.interest_id);
++  const [outcome, setOutcome] = useState<LeadOutcome>();
++  const [note, setNote] = useState("");
++  const [error, setError] = useState<string>();
++  const [sent, setSent] = useState(false);
++
++  const pick = useMutation({
++    mutationFn: () => pickLead(lead.interest_id),
++    onSuccess: async () => {
++      setError(undefined);
++      await refresh();
++    },
++    onError: async (err) => {
++      setError(apiErrorMessage(err, "Could not pick this task."));
++      await refresh();
++    },
++  });
++
++  const respond = useMutation({
++    mutationFn: () => respondLead(lead.interest_id, { outcome: outcome as LeadOutcome, note: note.trim() || undefined }),
++    onSuccess: async () => {
++      setError(undefined);
++      setSent(true);
++      setOutcome(undefined);
++      setNote("");
++      await refresh();
++    },
++    onError: (err) => {
++      setSent(false);
++      setError(apiErrorMessage(err, "Could not send your update."));
++    },
++  });
++
++  if (!lead.owner_id) {
++    return (
++      <View style={styles.panel}>
++        <Text style={[styles.meta, { color: colors.inkMuted }]}>
++          Nobody has picked this up yet. Tap below so the other caregivers know you are handling it.
++        </Text>
++        {error ? <Text style={[styles.meta, { color: colors.danger }]}>{error}</Text> : null}
++        <Button label={pick.isPending ? "Picking…" : "I'll handle this"} onPress={() => pick.mutate()} disabled={pick.isPending} />
++      </View>
++    );
++  }
++
++  if (lead.owner_id !== userId) {
++    return (
++      <Text style={[styles.meta, { color: colors.inkMuted }]}>
++        {lead.owner_name ?? "Another caregiver"} is handling this task.
++      </Text>
++    );
++  }
++
++  const feedbackNeeded = outcome === "NOT_INTERESTED";
++  return (
++    <View style={styles.panel}>
++      <Text style={[styles.heading, { color: colors.ink }]}>Report back to the admin</Text>
++      <Text style={[styles.meta, { color: colors.inkMuted }]}>
++        Call them, answer their questions, visit if they are interested. If not interested, ask why.
++      </Text>
++      <View style={styles.chips}>
++        {LEAD_OUTCOMES.map((item) => (
++          <Chip key={item} label={OUTCOME_LABEL[item]} selected={outcome === item} onPress={() => setOutcome(item)} />
++        ))}
++      </View>
++      <TextField
++        label={feedbackNeeded ? "Their feedback (required)" : "Note (optional)"}
++        value={note}
++        onChangeText={setNote}
++        placeholder={feedbackNeeded ? "Why are they not interested?" : "What happened?"}
++      />
++      {error ? <Text style={[styles.meta, { color: colors.danger }]}>{error}</Text> : null}
++      {sent ? <Text style={[styles.meta, { color: colors.success }]}>Update sent to the admin.</Text> : null}
++      <Button
++        label={respond.isPending ? "Sending…" : "Send update"}
++        onPress={() => {
++          if (!outcome) {
++            setError("Choose what happened first.");
++            return;
++          }
++          setSent(false);
++          respond.mutate();
++        }}
++        disabled={respond.isPending}
++      />
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  panel: { gap: 12 },
++  heading: { fontFamily, fontSize: 18, fontWeight: "800" },
++  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
++  meta: { fontFamily, fontSize: 16, lineHeight: 22 },
++});
+diff --git a/apps/mobile/src/components/notifications/LeadStatus.tsx b/apps/mobile/src/components/notifications/LeadStatus.tsx
+new file mode 100644
+index 0000000..6918866
+--- /dev/null
++++ b/apps/mobile/src/components/notifications/LeadStatus.tsx
+@@ -0,0 +1,154 @@
++import { useState } from "react";
++import { Pressable, StyleSheet, Text, View } from "react-native";
++import type { AppNotification, LeadOutcome, LeadSummary } from "@daya/shared";
++import { formatVisitTime } from "../../lib/scheduleDisplay";
++import { useTheme } from "../../theme/ThemeContext";
++import { fontFamily } from "../../theme/tokens";
++
++export const OUTCOME_LABEL: Record<LeadOutcome, string> = {
++  REACHED: "Reached",
++  NO_ANSWER: "No answer",
++  VISITED: "Visited",
++  INTERESTED: "Interested",
++  NOT_INTERESTED: "Not interested",
++};
++
++export function kindLabel(item: Pick<AppNotification, "kind" | "lead">) {
++  switch (item.kind) {
++    case "SOS":
++      return "Emergency";
++    case "VISIT_ALERT":
++      return "Visit alert";
++    case "DUNNING":
++      return "Fee due";
++    case "INTEREST":
++      return "New interest";
++    case "INTEREST_TASK":
++      return item.lead?.priority ? "Priority task" : "Task";
++    case "INTEREST_UPDATE":
++      return "Update";
++    default:
++      return "Notification";
++  }
++}
++
++// done = green, partial = amber, none = red, idle = grey (not applicable yet)
++type Tone = "done" | "partial" | "none" | "idle";
++
++function Dot({ tone }: { tone: Tone }) {
++  const { colors } = useTheme();
++  const color =
++    tone === "done" ? colors.success : tone === "partial" ? "#D97706" : tone === "none" ? colors.danger : "#9AA5B1";
++  return (
++    <View
++      style={[
++        styles.dot,
++        { backgroundColor: color },
++        tone !== "idle" && { shadowColor: color, shadowOpacity: 0.8, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } },
++      ]}
++    />
++  );
++}
++
++function seenSummary(lead: LeadSummary): { tone: Tone; text: string } {
++  const total = lead.assignees.length;
++  if (!total) return { tone: "idle", text: "Not forwarded yet" };
++  const seen = lead.assignees.filter((a) => a.seen_at).length;
++  return {
++    tone: seen === total ? "done" : seen > 0 ? "partial" : "none",
++    text: `Seen by ${seen} of ${total}`,
++  };
++}
++
++function communicatedSummary(lead: LeadSummary): { tone: Tone; text: string } {
++  if (lead.communicated) {
++    const who = lead.communicated_by_name ? ` by ${lead.communicated_by_name}` : "";
++    return { tone: "done", text: `Communicated${who}${lead.outcome ? ` · ${OUTCOME_LABEL[lead.outcome]}` : ""}` };
++  }
++  if (lead.outcome === "NO_ANSWER") return { tone: "partial", text: "Tried, no answer" };
++  return { tone: "none", text: "Not communicated" };
++}
++
++function pickedSummary(lead: LeadSummary): { tone: Tone; text: string } {
++  if (lead.owner_name) return { tone: "done", text: `Picked by ${lead.owner_name}` };
++  if (lead.assignees.length) return { tone: "none", text: "Nobody has picked this up" };
++  return { tone: "idle", text: "Not picked up" };
++}
++
++// Who has seen it. Hover on web, tap on phones.
++function SeenList({ lead }: { lead: LeadSummary }) {
++  const { colors } = useTheme();
++  return (
++    <View style={[styles.popover, { borderColor: colors.line, backgroundColor: colors.white }]}>
++      {lead.assignees.map((person) => (
++        <Text key={person.user_id} style={[styles.popLine, { color: person.seen_at ? colors.success : colors.inkMuted }]}>
++          {person.seen_at ? "✓✓ " : "✓ "}
++          {person.name}
++          {person.is_owner ? " (handling)" : ""}
++          {person.seen_at ? ` · seen ${formatVisitTime(person.seen_at)}` : " · not seen yet"}
++        </Text>
++      ))}
++    </View>
++  );
++}
++
++export function LeadStatus({ lead, variant = "compact" }: { lead: LeadSummary; variant?: "compact" | "full" }) {
++  const { colors } = useTheme();
++  const [open, setOpen] = useState(variant === "full");
++  const seen = seenSummary(lead);
++  const picked = pickedSummary(lead);
++  const comm = communicatedSummary(lead);
++  const joined: { tone: Tone; text: string } = lead.joined
++    ? { tone: "done", text: lead.joined_by_name ? `Joined as member · ${lead.joined_by_name}` : "Joined as member" }
++    : { tone: "none", text: "Not joined" };
++
++  const rows = [picked, comm, joined];
++  const canExpand = lead.assignees.length > 0;
++
++  return (
++    <View style={styles.wrap}>
++      <Pressable
++        accessibilityRole="button"
++        accessibilityLabel={`${seen.text}. Show who has seen it.`}
++        disabled={!canExpand}
++        onPress={(event) => {
++          event?.stopPropagation?.();
++          setOpen((value) => !value);
++        }}
++        onHoverIn={() => canExpand && setOpen(true)}
++        onHoverOut={() => variant === "compact" && setOpen(false)}
++        style={styles.row}
++      >
++        <Dot tone={seen.tone} />
++        <Text style={[styles.text, { color: colors.ink }]}>{seen.text}</Text>
++        {canExpand ? <Text style={[styles.hint, { color: colors.inkMuted }]}>{open ? "▲" : "▼"}</Text> : null}
++      </Pressable>
++      {open && canExpand ? <SeenList lead={lead} /> : null}
++
++      <View style={variant === "compact" ? styles.inline : styles.stack}>
++        {rows.map((row) => (
++          <View key={row.text} style={styles.row}>
++            <Dot tone={row.tone} />
++            <Text style={[styles.text, { color: colors.ink }]}>{row.text}</Text>
++          </View>
++        ))}
++      </View>
++      {lead.outcome_note ? (
++        <Text style={[styles.note, { color: colors.inkMuted }]}>Note: {lead.outcome_note}</Text>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  wrap: { gap: 6 },
++  row: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 },
++  inline: { flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 4 },
++  stack: { gap: 6 },
++  dot: { width: 10, height: 10, borderRadius: 5 },
++  text: { fontFamily, fontSize: 14, fontWeight: "600", flexShrink: 1 },
++  hint: { fontFamily, fontSize: 11 },
++  note: { fontFamily, fontSize: 14, lineHeight: 20 },
++  popover: { borderWidth: 1, borderRadius: 4, padding: 10, gap: 4 },
++  popLine: { fontFamily, fontSize: 14, lineHeight: 20 },
++});
+diff --git a/apps/mobile/src/components/notifications/NotificationDetailScreen.tsx b/apps/mobile/src/components/notifications/NotificationDetailScreen.tsx
+index dc7aa59..49dab5f 100644
+--- a/apps/mobile/src/components/notifications/NotificationDetailScreen.tsx
++++ b/apps/mobile/src/components/notifications/NotificationDetailScreen.tsx
+@@ -1,8 +1,8 @@
+ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+ import { useLocalSearchParams, useRouter } from "expo-router";
+ import { useEffect } from "react";
+-import { StyleSheet, Text } from "react-native";
+-import { getNotification, markNotificationRead } from "../../api/notifications";
++import { StyleSheet, Text, View } from "react-native";
++import { getLeadDetail, getNotification, markNotificationRead } from "../../api/notifications";
+ import { useAuth } from "../../auth/AuthContext";
+ import { formatVisitTime } from "../../lib/scheduleDisplay";
+ import { useTheme } from "../../theme/ThemeContext";
+@@ -10,6 +10,16 @@ import { fontFamily, type } from "../../theme/tokens";
+ import { Button } from "../../ui/Button";
+ import { Card } from "../../ui/Card";
+ import { FORM_MAX, PageShell } from "../../ui/Page";
++import { CallButton, LeadCaregiverPanel, LeadForwardPanel } from "./LeadActions";
++import { kindLabel, LeadStatus } from "./LeadStatus";
++
++const EVENT_LABEL: Record<string, string> = {
++  FORWARDED: "Forwarded",
++  REASSIGNED: "Reassigned",
++  PICKED: "Picked up",
++  OUTCOME: "Update",
++  JOINED: "Joined",
++};
+ 
+ export function NotificationDetailScreen() {
+   const { colors } = useTheme();
+@@ -48,6 +58,15 @@ export function NotificationDetailScreen() {
+   }, [id, query.data?.notification_id, query.data?.read_at]);
+ 
+   const item = query.data;
++  const lead = item?.lead;
++  const isAdmin = session?.role === "ADMIN";
++  const isWorker = session?.role === "WORKER";
++  const detail = useQuery({
++    queryKey: ["lead", lead?.interest_id],
++    queryFn: () => getLeadDetail(lead?.interest_id ?? ""),
++    enabled: Boolean(lead && (isAdmin || isWorker)),
++    retry: false,
++  });
+   const openHref =
+     item?.related_type === "VISIT" && item.related_id
+       ? `/visits/${item.related_id}`
+@@ -65,7 +84,8 @@ export function NotificationDetailScreen() {
+       {item ? (
+         <Card style={styles.card}>
+           <Text style={[styles.kicker, { color: item.kind === "SOS" ? colors.danger : colors.warning }]}>
+-            {item.kind === "SOS" ? "Emergency" : "Visit alert"} · {formatVisitTime(item.created_at)}
++            {kindLabel(item)}
++            {lead?.priority ? " · PRIORITY" : ""} · {formatVisitTime(item.created_at)}
+           </Text>
+           <Text style={[styles.title, { color: colors.ink }]}>{item.title}</Text>
+           <Text style={[styles.body, { color: colors.ink }]}>{item.body}</Text>
+@@ -80,6 +100,50 @@ export function NotificationDetailScreen() {
+           ) : null}
+         </Card>
+       ) : null}
++
++      {item && lead && (isAdmin || isWorker) ? (
++        <>
++          <Card style={styles.card}>
++            <Text style={[styles.heading, { color: colors.ink }]}>Status</Text>
++            <LeadStatus lead={lead} variant="full" />
++            {isWorker || isAdmin ? <CallButton phone={lead.phone_number} /> : null}
++            {isAdmin && !lead.joined ? (
++              <Button
++                label="Add as member"
++                variant="secondary"
++                onPress={() => router.push(`/admin/register?interestId=${lead.interest_id}`)}
++              />
++            ) : null}
++          </Card>
++
++          {isAdmin ? (
++            <Card style={styles.card}>
++              <LeadForwardPanel key={`${lead.interest_id}-${lead.assignees.length}`} lead={lead} />
++            </Card>
++          ) : null}
++          {isWorker && session && item.kind !== "INTEREST_UPDATE" ? (
++            <Card style={styles.card}>
++              <LeadCaregiverPanel lead={lead} userId={session.user_id} />
++            </Card>
++          ) : null}
++
++          {detail.data?.events.length ? (
++            <Card style={styles.card}>
++              <Text style={[styles.heading, { color: colors.ink }]}>History</Text>
++              <View style={styles.events}>
++                {detail.data.events.slice(0, 10).map((event) => (
++                  <Text key={event.event_id} style={[styles.meta, { color: colors.ink }]}>
++                    {EVENT_LABEL[event.event_type] ?? event.event_type}
++                    {event.actor_name ? ` · ${event.actor_name}` : ""}
++                    {event.detail ? ` · ${event.detail}` : ""}
++                    <Text style={{ color: colors.inkMuted }}> · {new Date(event.created_at).toLocaleString()}</Text>
++                  </Text>
++                ))}
++              </View>
++            </Card>
++          ) : null}
++        </>
++      ) : null}
+     </PageShell>
+   );
+ }
+@@ -88,6 +152,8 @@ const styles = StyleSheet.create({
+   card: { gap: 12 },
+   kicker: { fontFamily, fontSize: 14, fontWeight: "700" },
+   title: { fontFamily, fontSize: 24, fontWeight: "800" },
++  heading: { fontFamily, fontSize: 18, fontWeight: "800" },
++  events: { gap: 8 },
+   body: { fontFamily, fontSize: type.body, lineHeight: 26 },
+   meta: { fontFamily, fontSize: 16, lineHeight: 22 },
+ });
+diff --git a/apps/mobile/src/components/notifications/NotificationListScreen.tsx b/apps/mobile/src/components/notifications/NotificationListScreen.tsx
+index 5f4d1c4..43a0d3e 100644
+--- a/apps/mobile/src/components/notifications/NotificationListScreen.tsx
++++ b/apps/mobile/src/components/notifications/NotificationListScreen.tsx
+@@ -1,24 +1,55 @@
+ import { useQuery } from "@tanstack/react-query";
+ import { useRouter } from "expo-router";
+-import { useEffect } from "react";
+-import { Pressable, StyleSheet, Text } from "react-native";
+-import type { AppNotification } from "@daya/shared";
++import { useEffect, useState } from "react";
++import { Pressable, StyleSheet, Text, View } from "react-native";
++import type { NotificationFilter } from "@daya/shared";
+ import { listNotifications } from "../../api/notifications";
+ import { useAuth } from "../../auth/AuthContext";
+ import { formatVisitTime } from "../../lib/scheduleDisplay";
+ import { useTheme } from "../../theme/ThemeContext";
+ import { fontFamily, type } from "../../theme/tokens";
+ import { Card } from "../../ui/Card";
++import { Chip } from "../../ui/Chip";
+ import { CardGrid, PageShell } from "../../ui/Page";
++import { TextField } from "../../ui/TextField";
++import { kindLabel, LeadStatus } from "./LeadStatus";
+ 
+-function kindLabel(kind: AppNotification["kind"]) {
+-  return kind === "SOS" ? "Emergency" : "Visit alert";
+-}
++// Choosing one of a pair switches the other off.
++const OPPOSITE: Partial<Record<NotificationFilter, NotificationFilter>> = {
++  unread: "read",
++  read: "unread",
++  communicated: "not_communicated",
++  not_communicated: "communicated",
++  joined: "not_joined",
++  not_joined: "joined",
++  picked: "unpicked",
++  unpicked: "picked",
++};
++
++const READ_CHIPS: { key: NotificationFilter; label: string }[] = [
++  { key: "unread", label: "Unread" },
++  { key: "read", label: "Read" },
++];
++
++const LEAD_CHIPS: { key: NotificationFilter; label: string; workerOnly?: boolean }[] = [
++  { key: "not_communicated", label: "Not communicated" },
++  { key: "communicated", label: "Communicated" },
++  { key: "not_joined", label: "Not joined" },
++  { key: "joined", label: "Joined" },
++  { key: "unpicked", label: "Not picked up" },
++  { key: "picked", label: "Picked up" },
++  { key: "priority", label: "Priority" },
++  { key: "mine", label: "Mine", workerOnly: true },
++];
+ 
+ export function NotificationListScreen() {
+   const { colors } = useTheme();
+   const router = useRouter();
+   const { session, ready } = useAuth();
++  const [filters, setFilters] = useState<NotificationFilter[]>([]);
++  const [sort, setSort] = useState<"latest" | "oldest" | undefined>();
++  const [search, setSearch] = useState("");
++  const [q, setQ] = useState("");
+ 
+   useEffect(() => {
+     if (ready && !session) {
+@@ -26,13 +57,29 @@ export function NotificationListScreen() {
+     }
+   }, [ready, session, router]);
+ 
++  // Wait for a short pause in typing before asking the server.
++  useEffect(() => {
++    const timer = setTimeout(() => setQ(search), 300);
++    return () => clearTimeout(timer);
++  }, [search]);
++
++  const isStaff = session?.role === "ADMIN" || session?.role === "WORKER";
++
+   const query = useQuery({
+-    queryKey: ["notifications"],
+-    queryFn: listNotifications,
++    queryKey: ["notifications", filters, sort, q],
++    queryFn: () => listNotifications({ filters, sort, q }),
+     enabled: Boolean(session),
+     retry: 1,
+   });
+ 
++  const toggleFilter = (key: NotificationFilter) =>
++    setFilters((current) => {
++      if (current.includes(key)) return current.filter((item) => item !== key);
++      const opposite = OPPOSITE[key];
++      return [...current.filter((item) => item !== opposite), key];
++    });
++
++  const filtering = filters.length > 0 || Boolean(q.trim());
+   const items = query.data?.notifications ?? [];
+   const unread = query.data?.unread_count ?? 0;
+ 
+@@ -44,16 +91,44 @@ export function NotificationListScreen() {
+       lead={
+         <Text style={[styles.lead, { color: colors.inkMuted }]}>
+           {unread ? `${unread} unread. ` : "All caught up. "}
+-          SOS alerts and urgent visit flags for people linked to this login.
++          {isStaff
++            ? "Alerts, interested people and follow-up tasks."
++            : "SOS alerts and urgent visit flags for people linked to this login."}
+         </Text>
+       }
+     >
++      {isStaff ? (
++        <View style={styles.filters}>
++          <TextField
++            label="Search"
++            value={search}
++            onChangeText={setSearch}
++            placeholder="Name, phone or text"
++          />
++          <View style={styles.chips}>
++            <Chip label="All" selected={!filtering && !sort} onPress={() => { setFilters([]); setSort(undefined); setSearch(""); }} />
++            {READ_CHIPS.map((chip) => (
++              <Chip key={chip.key} label={chip.label} selected={filters.includes(chip.key)} onPress={() => toggleFilter(chip.key)} />
++            ))}
++            <Chip label="Latest first" selected={sort === "latest"} onPress={() => setSort(sort === "latest" ? undefined : "latest")} />
++            <Chip label="Oldest first" selected={sort === "oldest"} onPress={() => setSort(sort === "oldest" ? undefined : "oldest")} />
++          </View>
++          <View style={styles.chips}>
++            {LEAD_CHIPS.filter((chip) => !chip.workerOnly || session?.role === "WORKER").map((chip) => (
++              <Chip key={chip.key} label={chip.label} selected={filters.includes(chip.key)} onPress={() => toggleFilter(chip.key)} />
++            ))}
++          </View>
++        </View>
++      ) : null}
++
+       {query.isLoading ? <Text style={[styles.meta, { color: colors.inkMuted }]}>Loading notifications…</Text> : null}
+       {query.isError ? (
+         <Text style={[styles.meta, { color: colors.danger }]}>Could not load notifications. Try again in a moment.</Text>
+       ) : null}
+       {!query.isLoading && !items.length ? (
+-        <Text style={[styles.meta, { color: colors.inkMuted }]}>No notifications yet.</Text>
++        <Text style={[styles.meta, { color: colors.inkMuted }]}>
++          {filtering ? "Nothing matches these filters." : "No notifications yet."}
++        </Text>
+       ) : null}
+ 
+       <CardGrid>
+@@ -66,12 +141,14 @@ export function NotificationListScreen() {
+           >
+             <Card style={styles.card}>
+               <Text style={[styles.kicker, { color: item.read_at ? colors.inkMuted : colors.danger }]}>
+-                {item.read_at ? "Read" : "Unread"} · {kindLabel(item.kind)} · {formatVisitTime(item.created_at)}
++                {item.read_at ? "Read" : "Unread"} · {kindLabel(item)}
++                {item.lead?.priority ? " · PRIORITY" : ""} · {formatVisitTime(item.created_at)}
+               </Text>
+               <Text style={[styles.title, { color: colors.ink }]}>{item.title}</Text>
+               <Text style={[styles.meta, { color: colors.inkMuted }]} numberOfLines={3}>
+                 {item.body}
+               </Text>
++              {item.lead && isStaff && item.kind !== "INTEREST_UPDATE" ? <LeadStatus lead={item.lead} /> : null}
+             </Card>
+           </Pressable>
+         ))}
+@@ -82,6 +159,8 @@ export function NotificationListScreen() {
+ 
+ const styles = StyleSheet.create({
+   lead: { fontFamily, fontSize: type.body, lineHeight: 26 },
++  filters: { gap: 12 },
++  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+   card: { gap: 8 },
+   kicker: { fontFamily, fontSize: 14, fontWeight: "700" },
+   title: { fontFamily, fontSize: 20, fontWeight: "800" },
+diff --git a/apps/mobile/src/ui/AppHeader.tsx b/apps/mobile/src/ui/AppHeader.tsx
+index 18bc57c..93b98e1 100644
+--- a/apps/mobile/src/ui/AppHeader.tsx
++++ b/apps/mobile/src/ui/AppHeader.tsx
+@@ -34,7 +34,7 @@ export function AppHeader({ showHome = true }: { showHome?: boolean }) {
+ 
+   const notifications = useQuery({
+     queryKey: ["notifications"],
+-    queryFn: listNotifications,
++    queryFn: () => listNotifications(),
+     enabled: Boolean(session),
+     refetchInterval: 30000,
+   });

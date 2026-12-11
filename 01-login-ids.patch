@@ -1,0 +1,84 @@
+diff --git a/services/vitals-api/src/lib/db.ts b/services/vitals-api/src/lib/db.ts
+index 3cbe136..a38c924 100644
+--- a/services/vitals-api/src/lib/db.ts
++++ b/services/vitals-api/src/lib/db.ts
+@@ -884,8 +884,8 @@ export async function createDirectoryUser(body: CreateDirectoryUserRequest): Pro
+   }
+   await assertPhoneAvailable(phone);
+   const userId = `user-${randomUUID()}`;
+-  const username = await uniqueUsername(`${fullName}${phone.replace(/\D/g, "").slice(-4)}`);
+-  const email = body.email?.trim() || `${username}@dayacares.local`;
++  const username = await uniqueUsername(fullName, role);
++  const email = body.email?.trim() || `${emailLocalPart(username)}@dayacares.local`;
+   const now = mysqlDate(new Date().toISOString());
+   const secret = await hashForCreate(body.password);
+   await pool.query(
+@@ -1074,17 +1074,33 @@ export async function getUserByPhone(phone: string): Promise<User | undefined> {
+   return rows.map(mapUser).find((user) => last10(user.phone_number) === needle);
+ }
+ 
+-async function uniqueUsername(base: string): Promise<string> {
+-  const cleaned = base.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 16) || "member";
+-  for (let attempt = 0; attempt < 20; attempt += 1) {
+-    const candidate = attempt === 0 ? cleaned : `${cleaned}${attempt}`;
++const ROLE_LOGIN_SUFFIX: Record<UserRole, string> = {
++  WORKER: "caregiver",
++  FAMILY: "carefamily",
++  CUSTOMER: "carefocus",
++  ADMIN: "admin",
++};
++
++// Login IDs look like rahul@caregiver. A clash becomes rahul2@caregiver, rahul3@caregiver, ...
++// Old IDs such as "caregiver" or "admin" are untouched and keep working.
++async function uniqueUsername(fullName: string, role: UserRole): Promise<string> {
++  const first = fullName.trim().split(/\s+/)[0] ?? "";
++  const slug = first.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20) || "user";
++  const suffix = ROLE_LOGIN_SUFFIX[role];
++  for (let attempt = 0; attempt < 50; attempt += 1) {
++    const candidate = `${slug}${attempt === 0 ? "" : attempt + 1}@${suffix}`;
+     const [rows] = await pool.query<RowDataPacket[]>(
+-      "SELECT 1 AS ok FROM users WHERE username = :username LIMIT 1",
++      "SELECT 1 AS ok FROM users WHERE LOWER(username) = LOWER(:username) LIMIT 1",
+       { username: candidate },
+     );
+     if (!rows.length) return candidate;
+   }
+-  return `${cleaned}${Date.now().toString().slice(-4)}`;
++  return `${slug}${Date.now().toString().slice(-5)}@${suffix}`;
++}
++
++// Usernames now contain "@", so keep generated placeholder emails valid.
++function emailLocalPart(username: string): string {
++  return username.replace(/@/g, ".");
+ }
+ 
+ function dateOrNull(value?: string) {
+@@ -1132,8 +1148,8 @@ export async function createCareRecipient(
+ 
+   const userId = `user-${randomUUID()}`;
+   const customerId = `cr-${randomUUID().slice(0, 8)}`;
+-  const username = await uniqueUsername(`${recipient.full_name}${recipient.mobile.replace(/\D/g, "").slice(-4)}`);
+-  const email = recipient.email?.trim() || `${username}@dayacares.member`;
++  const username = await uniqueUsername(recipient.full_name, "CUSTOMER");
++  const email = recipient.email?.trim() || `${emailLocalPart(username)}@dayacares.member`;
+   const now = new Date().toISOString();
+   const contacts = [registration.emergency.primary, registration.emergency.secondary].filter(
+     (contact): contact is NonNullable<typeof contact> => Boolean(contact?.name && contact.phone),
+@@ -1218,7 +1234,7 @@ export async function createCareRecipient(
+         linkedExisting = true;
+       } else {
+         familyUserId = `user-${randomUUID()}`;
+-        familyUsername = await uniqueUsername(`${familyName}${familyMobile.replace(/\D/g, "").slice(-4)}`);
++        familyUsername = await uniqueUsername(familyName, "FAMILY");
+         await connection.query(
+           `INSERT INTO users (
+              user_id, username, cognito_sub, full_name, email, phone_number, password_hash, role, device_tokens, created_at
+@@ -1230,7 +1246,7 @@ export async function createCareRecipient(
+             username: familyUsername,
+             cognito_sub: `demo:${familyUsername}`,
+             full_name: familyName,
+-            email: registration.family_updates.email?.trim() || `${familyUsername}@dayacares.family`,
++            email: registration.family_updates.email?.trim() || `${emailLocalPart(familyUsername)}@dayacares.family`,
+             phone_number: familyMobile,
+             password_hash: (await hashForCreate()).hash,
+             device_tokens: JSON.stringify([]),

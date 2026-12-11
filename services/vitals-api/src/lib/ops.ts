@@ -1,4 +1,3 @@
-import type { RowDataPacket } from "mysql2/promise";
 import type {
   DunningResponse,
   GeneratePlanWeekResponse,
@@ -7,6 +6,7 @@ import type {
   VisitSchedule,
 } from "@daya/shared";
 import { CENTRE_TIMEZONE, weeklyVisitTarget } from "@daya/shared";
+import type { RowDataPacket } from "mysql2/promise";
 import { createSchedule, getBillingBoard, listCustomersForUser, listOpenSosForUser } from "./db";
 import { HttpError } from "./http";
 import { pool } from "./mysql";
@@ -21,7 +21,7 @@ export async function generatePlanWeek(date = centreDateStamp()): Promise<Genera
   const customers = await listCustomersForUser({
     user_id: "user-admin",
     cognito_sub: "demo:admin",
-    full_name: "Centre",
+    full_name: "Center",
     email: "",
     phone_number: "",
     role: "ADMIN",
@@ -132,7 +132,7 @@ export async function getOpsReport(from?: string, to?: string): Promise<OpsRepor
   const customers = await listCustomersForUser({
     user_id: "user-admin",
     cognito_sub: "demo:admin",
-    full_name: "Centre",
+    full_name: "Center",
     email: "",
     phone_number: "",
     role: "ADMIN",
@@ -172,7 +172,7 @@ export async function getOpsReport(from?: string, to?: string): Promise<OpsRepor
   const admin = {
     user_id: "user-admin",
     cognito_sub: "demo:admin",
-    full_name: "Centre",
+    full_name: "Center",
     email: "",
     phone_number: "",
     role: "ADMIN" as const,
